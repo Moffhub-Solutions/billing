@@ -117,10 +117,13 @@ class PesaflowProviderTest extends BaseTestCase
             ->push(['status' => 'cancelled'])
             ->push([], 500)]);
 
-        $this->assertSame('pending', $this->provider()->getPaymentStatus('A'));
-        $this->assertSame('pending', $this->provider()->getPaymentStatus('A'));
-        $this->assertSame('failed', $this->provider()->getPaymentStatus('A'));
-        $this->assertSame('pending', $this->provider()->getPaymentStatus('A'));
+        $statuses = [];
+
+        foreach (range(1, 4) as $ignored) {
+            $statuses[] = $this->provider()->getPaymentStatus('A');
+        }
+
+        $this->assertSame(['pending', 'pending', 'failed', 'pending'], $statuses);
     }
 
     public function test_an_ipn_is_a_hint_and_never_verified_by_default(): void

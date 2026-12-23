@@ -17,6 +17,7 @@ This package gives you:
 - **Provider-agnostic payments** — PayOrchestra orchestration backbone, plus 13 standalone drivers: M-Pesa, Airtel Money, T-Kash, KCB BUNI, Equity Jenga, Co-op Bank, Stanbic, NCBA, IntaSend, Paystack, Flutterwave, Pesapal, or manual/cash — 14 providers behind one interface
 - **Multi-channel checkout** — offer a curated set of providers (`BILLING_ENABLED_PROVIDERS`) and let customers pick at checkout via `GET /payments/options`
 - **Automatic payment splitting** — amounts above a provider's per-transaction limit (e.g. M-Pesa 250k) are split into linked tranche payments that settle one invoice, respecting per-day caps
+- **Prepaid credits**: an optional wallet per billable: top up through any provider, debit whatever a credit means in your app, with an append-only ledger and low-balance events (works beside subscriptions, per billable)
 - **Subscription lifecycle** — trials, renewals, cancellation, pause/resume, plan upgrades with proration
 - **Invoicing** — auto-generated invoices with line items, tax calculation, sequential numbering
 - **Full REST API** — 32 endpoints for managing plans, subscriptions, usage, payments, and invoices
@@ -40,7 +41,7 @@ php artisan migrate
 
 ### 3. Add the Billable Trait
 
-Add `Billable` to whichever model represents your paying entity — User, Team, Company, Organization:
+Add `Billable` to whichever model represents your paying entity (User, Team, Company, Organization). If the signed-in user is itself the billable nothing else is needed; if it belongs to the billable (for example `$user->company`) set `BILLING_BILLABLE_RELATION=company`; if neither fits (staff acting for a customer) implement `Moffhub\Billing\Contracts\BillableResolver` and point `billing.billable_resolver` at it:
 
 ```php
 use Moffhub\Billing\Traits\Billable;
@@ -472,6 +473,17 @@ protected $listen = [
 
 ---
 
+## Upgrading to 0.2.0
+
+```bash
+php artisan vendor:publish --tag=billing-migrations
+php artisan migrate
+```
+
+- `billing.billable_relation` and `billing.billable_model` now default to `null` (they were `company` and `App\Models\Company`). If you relied on the old defaults set `BILLING_BILLABLE_RELATION=company` and `BILLING_BILLABLE_MODEL`.
+- `AirtelMoneyProvider::refund()` now refunds the collection through Airtel's refund API. Before it sent a disbursement; that is now `disburse()`.
+- New: prepaid wallet ([docs/WALLET.md](docs/WALLET.md)), `BillableResolver`, `InvoiceService::nextInvoiceNumber()`. See `CHANGELOG.md` for everything else.
+
 ## Configuration
 
 Publish the config file:
@@ -486,7 +498,9 @@ Key settings:
 return [
     'currency' => 'KES',                    // Default currency (ISO 4217)
     'default_provider' => 'mpesa',           // Default payment provider
-    'billable_model' => App\Models\Company::class,
+    'billable_model' => App\Models\Company::class, // null by default; set it (BILLING_BILLABLE_MODEL) when the package must create billables itself
+    'billable_relation' => null,             // e.g. 'company' when $user->company is the billable (BILLING_BILLABLE_RELATION)
+    'billable_resolver' => null,             // class implementing Contracts\BillableResolver, for custom lookups
 
     'tax' => [
         'enabled' => true,

@@ -8,3 +8,10 @@ parameters:
     excludePaths:
         - src/Config/billing.php
     level: 9
+    ignoreErrors:
+        # Newer Guzzle releases type request options as a strict array shape that a caller-built option array cannot
+        # satisfy. Older releases (and local installs) do not report it, hence reportUnmatched: false.
+        -
+            identifier: argument.type
+            path: src/Bank/Transport/HttpsTransport.php
+            reportUnmatched: false
