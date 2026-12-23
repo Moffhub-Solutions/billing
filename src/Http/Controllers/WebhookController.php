@@ -126,6 +126,30 @@ class WebhookController extends Controller
     }
 
     /**
+     * Handle Equitel (Jenga wallet) callback. A hint: confirmed through the status query.
+     */
+    public function equitel(Request $request): JsonResponse
+    {
+        return $this->handleWebhook($request, 'equitel');
+    }
+
+    /**
+     * Handle eCitizen (Pesaflow) IPN. A hint: confirmed through the signed status API.
+     */
+    public function pesaflow(Request $request): JsonResponse
+    {
+        return $this->handleWebhook($request, 'pesaflow');
+    }
+
+    /**
+     * Handle a UnionPay acquirer notification (HMAC-signed).
+     */
+    public function unionpay(Request $request): JsonResponse
+    {
+        return $this->handleWebhook($request, 'unionpay');
+    }
+
+    /**
      * Handle PayOrchestra backbone webhook.
      */
     public function payorchestra(Request $request): JsonResponse

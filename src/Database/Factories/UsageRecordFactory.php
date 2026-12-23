@@ -20,8 +20,7 @@ class UsageRecordFactory extends Factory
      */
     public function definition(): array
     {
-        $billableModelRaw = config('billing.billable_model', 'App\\Models\\Company');
-        $billableModel = is_string($billableModelRaw) ? $billableModelRaw : 'App\\Models\\Company';
+        $billableModel = billing_billable_model();
 
         return [
             'ulid' => Str::ulid()->toBase32(),

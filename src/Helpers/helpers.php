@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
+use Moffhub\Billing\Exceptions\BillableModelNotConfiguredException;
 use Moffhub\Billing\Services\BillingService;
 use Moffhub\Billing\Services\BillingSettings;
 
@@ -30,6 +31,27 @@ if (! function_exists('billing_setting')) {
         $settings = app('billing.settings');
 
         return $settings->get($key, $default, $billable);
+    }
+}
+
+if (! function_exists('billing_billable_model')) {
+    /**
+     * The configured billable model class (billing.billable_model).
+     *
+     * @return class-string<Model>
+     *
+     * @throws BillableModelNotConfiguredException when the app has not named one
+     */
+    function billing_billable_model(): string
+    {
+        $value = config('billing.billable_model');
+
+        if (! is_string($value) || $value === '') {
+            throw new BillableModelNotConfiguredException;
+        }
+
+        /** @var class-string<Model> $value */
+        return $value;
     }
 }
 

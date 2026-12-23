@@ -21,7 +21,7 @@ class PaymentFactory extends Factory
     {
         return [
             'ulid' => Str::ulid()->toBase32(),
-            'billable_type' => config('billing.billable_model', 'App\\Models\\Company'),
+            'billable_type' => billing_billable_model(),
             'billable_id' => 1,
             'amount' => fake()->randomElement([100000, 250000, 500000, 750000]),
             'currency' => 'KES',

@@ -11,7 +11,9 @@ use Illuminate\Support\Manager;
 use Moffhub\Billing\Contracts\PaymentProviderInterface;
 use Moffhub\Billing\Enums\PaymentMethod;
 use Moffhub\Billing\Providers\AirtelMoneyProvider;
+use Moffhub\Billing\Providers\CbkGatewayProvider;
 use Moffhub\Billing\Providers\CoopBankProvider;
+use Moffhub\Billing\Providers\EquitelProvider;
 use Moffhub\Billing\Providers\FlutterwaveProvider;
 use Moffhub\Billing\Providers\IntaSendProvider;
 use Moffhub\Billing\Providers\JengaProvider;
@@ -21,9 +23,11 @@ use Moffhub\Billing\Providers\MpesaProvider;
 use Moffhub\Billing\Providers\NcbaProvider;
 use Moffhub\Billing\Providers\PayOrchestraProvider;
 use Moffhub\Billing\Providers\PaystackProvider;
+use Moffhub\Billing\Providers\PesaflowProvider;
 use Moffhub\Billing\Providers\PesapalProvider;
 use Moffhub\Billing\Providers\StanbicProvider;
 use Moffhub\Billing\Providers\TkashProvider;
+use Moffhub\Billing\Providers\UnionPayProvider;
 use Moffhub\Billing\Services\BillingSettings;
 
 class PaymentManager extends Manager
@@ -266,6 +270,74 @@ class PaymentManager extends Manager
     }
 
     /**
+     * Create the Equitel (Equity wallet, Jenga API) driver.
+     */
+    public function createEquitelDriver(): PaymentProviderInterface
+    {
+        $prefix = 'billing.providers.equitel.';
+
+        return new EquitelProvider(
+            apiKey: $this->configString($prefix.'api_key'),
+            merchantCode: $this->configString($prefix.'merchant_code'),
+            consumerSecret: $this->configString($prefix.'consumer_secret'),
+            accountNumber: $this->configString($prefix.'account_number'),
+            merchantName: $this->configString($prefix.'merchant_name'),
+            privateKeyPath: $this->configNullableString($prefix.'private_key_path'),
+            driver: $this->configString($prefix.'driver', 'live'),
+            environment: $this->configString($prefix.'environment', 'sandbox'),
+            callbackUrl: $this->configString($prefix.'callback_url'),
+            baseUrl: $this->configNullableString($prefix.'base_url'),
+        );
+    }
+
+    /**
+     * Create the eCitizen (Pesaflow) driver.
+     */
+    public function createPesaflowDriver(): PaymentProviderInterface
+    {
+        $prefix = 'billing.providers.pesaflow.';
+
+        return new PesaflowProvider(
+            apiClientId: $this->configString($prefix.'api_client_id'),
+            secret: $this->configString($prefix.'secret'),
+            key: $this->configString($prefix.'key'),
+            serviceId: $this->configString($prefix.'service_id'),
+            consumerKey: $this->configString($prefix.'consumer_key'),
+            consumerSecret: $this->configString($prefix.'consumer_secret'),
+            driver: $this->configString($prefix.'driver', 'live'),
+            environment: $this->configString($prefix.'environment', 'sandbox'),
+            callbackUrl: $this->configString($prefix.'callback_url'),
+            notificationAuth: $this->configString($prefix.'notification_auth', 'status_api'),
+            baseUrl: $this->configNullableString($prefix.'base_url'),
+        );
+    }
+
+    /**
+     * Create the UnionPay (acquirer hosted checkout) driver.
+     */
+    public function createUnionpayDriver(): PaymentProviderInterface
+    {
+        $prefix = 'billing.providers.unionpay.';
+
+        return new UnionPayProvider(
+            baseUrl: $this->configString($prefix.'base_url'),
+            merchantId: $this->configString($prefix.'merchant_id'),
+            signingSecret: $this->configString($prefix.'signing_secret'),
+            acquirer: $this->configString($prefix.'acquirer', 'other'),
+            driver: $this->configString($prefix.'driver', 'live'),
+            callbackUrl: $this->configString($prefix.'callback_url'),
+        );
+    }
+
+    /**
+     * Create the CBK payment gateway driver (scope stub: sandbox only).
+     */
+    public function createCbkDriver(): PaymentProviderInterface
+    {
+        return new CbkGatewayProvider($this->configString('billing.providers.cbk.driver', 'live'));
+    }
+
+    /**
      * Create the manual/offline payment driver.
      */
     public function createManualDriver(): PaymentProviderInterface
@@ -287,7 +359,7 @@ class PaymentManager extends Manager
      */
     public function getAvailableProviders(): array
     {
-        return ['payorchestra', 'mpesa', 'paystack', 'flutterwave', 'pesapal', 'airtel', 'tkash', 'kcb', 'jenga', 'coopbank', 'stanbic', 'ncba', 'intasend', 'manual'];
+        return ['payorchestra', 'mpesa', 'paystack', 'flutterwave', 'pesapal', 'airtel', 'tkash', 'kcb', 'jenga', 'coopbank', 'stanbic', 'ncba', 'intasend', 'equitel', 'pesaflow', 'unionpay', 'cbk', 'manual'];
     }
 
     /**
@@ -366,6 +438,10 @@ class PaymentManager extends Manager
             'paystack' => 'Paystack',
             'flutterwave' => 'Flutterwave',
             'pesapal' => 'Pesapal',
+            'equitel' => 'Equitel',
+            'pesaflow' => 'eCitizen (Pesaflow)',
+            'unionpay' => 'UnionPay',
+            'cbk' => 'CBK',
             'payorchestra' => 'PayOrchestra',
             'manual' => 'Manual/Cash',
             default => ucfirst($provider),
@@ -382,8 +458,9 @@ class PaymentManager extends Manager
             'airtel' => PaymentMethod::AIRTEL_MONEY,
             'tkash' => PaymentMethod::TKASH,
             'kcb', 'jenga', 'coopbank', 'stanbic', 'ncba' => PaymentMethod::BANK,
-            'paystack', 'flutterwave', 'pesapal' => PaymentMethod::CARD,
-            'intasend', 'payorchestra' => PaymentMethod::MOBILE_MONEY,
+            'paystack', 'flutterwave', 'pesapal', 'unionpay', 'pesaflow' => PaymentMethod::CARD,
+            'cbk' => PaymentMethod::BANK,
+            'intasend', 'payorchestra', 'equitel' => PaymentMethod::MOBILE_MONEY,
             default => PaymentMethod::MANUAL,
         };
     }
@@ -470,9 +547,19 @@ class PaymentManager extends Manager
             'stanbic' => $this->configString($prefix.'api_key') !== '' && $this->configString($prefix.'api_secret') !== '',
             'ncba' => $this->configString($prefix.'api_key') !== '',
             'intasend' => $this->configString($prefix.'publishable_key') !== '' && $this->configString($prefix.'secret_key') !== '',
+            'equitel' => $this->sandboxSelected($prefix) || ($this->configString($prefix.'api_key') !== '' && $this->configString($prefix.'consumer_secret') !== '' && $this->configString($prefix.'merchant_code') !== '' && $this->configString($prefix.'account_number') !== ''),
+            'pesaflow' => $this->sandboxSelected($prefix) || ($this->configString($prefix.'api_client_id') !== '' && $this->configString($prefix.'secret') !== '' && $this->configString($prefix.'key') !== '' && $this->configString($prefix.'service_id') !== '' && $this->configString($prefix.'consumer_key') !== '' && $this->configString($prefix.'consumer_secret') !== ''),
+            'unionpay' => $this->sandboxSelected($prefix) || ($this->configString($prefix.'base_url') !== '' && $this->configString($prefix.'merchant_id') !== '' && $this->configString($prefix.'signing_secret') !== ''),
+            'cbk' => $this->sandboxSelected($prefix),
             'manual' => true,
             default => false,
         };
+    }
+
+    /** The provider's deterministic sandbox driver is chosen explicitly (never the default). */
+    private function sandboxSelected(string $prefix): bool
+    {
+        return $this->configString($prefix.'driver', 'live') === 'sandbox';
     }
 
     private function config(): Repository

@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Moffhub\Billing\Contracts\BillableInterface;
+use Moffhub\Billing\Contracts\BillableResolver;
 use Moffhub\Billing\Exceptions\FeatureNotAvailableException;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -50,29 +51,6 @@ class CheckPlanAccess
      */
     protected function resolveBillable(Request $request): (Model&BillableInterface)|null
     {
-        $user = $request->user();
-
-        if (! is_object($user)) {
-            return null;
-        }
-
-        if ($user instanceof BillableInterface) {
-            return $user;
-        }
-
-        $relationConfig = config('billing.billable_relation', 'company');
-        $relation = is_string($relationConfig) ? $relationConfig : 'company';
-
-        if (! method_exists($user, $relation)) {
-            return null;
-        }
-
-        $resolved = $user->{$relation};
-
-        if ($resolved instanceof Model && $resolved instanceof BillableInterface) {
-            return $resolved;
-        }
-
-        return null;
+        return app(BillableResolver::class)->resolve($request);
     }
 }

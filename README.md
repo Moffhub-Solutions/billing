@@ -430,6 +430,18 @@ Show this (or your lawyer's version) next to the approval checkbox and keep the 
 
 ---
 
+### Prepaid credits (wallet)
+
+An optional prepaid balance per billable, next to subscriptions. A credit is whatever your app says (1 SMS, 3 SMS segments, 1 lookup); you debit the integer, the package keeps the books.
+
+```php
+$client->addCredits(500, WalletSource::FreeTrial);
+$client->chargeCredits(3, key: "sms-{$message->id}"); // throws InsufficientCreditsException (402)
+$client->walletBalance();
+```
+
+Row-locked, idempotent on a key, append-only ledger, optional overdraft, low-balance events, credit packs paid through any provider, and refund clawback. See [docs/WALLET.md](docs/WALLET.md).
+
 ## Events
 
 Every state change fires a Laravel event so you can integrate with your SMS, email, analytics, or approval workflows.
@@ -444,6 +456,9 @@ Every state change fires a Laravel event so you can integrate with your SMS, ema
 | `PaymentFailed` | Failed payment | `$payment`, `$reason` |
 | `UsageLimitApproaching` | Usage hits 80/90/100% | `$billable`, `$featureSlug`, `$percentage` |
 | `FeatureAccessDenied` | Unauthorized feature access | `$billable`, `$featureSlug`, `$reason` |
+| `WalletCredited` / `WalletDebited` | Credits added or spent | `$billable`, `$wallet`, `$transaction` |
+| `WalletLowBalance` | A spend took the wallet to its threshold (once per crossing) | `$billable`, `$wallet`, `$threshold`, `$balance` |
+| `WalletDepleted` | A spend took the wallet to zero or below | `$billable`, `$wallet`, `$balance` |
 
 Example listener:
 
@@ -528,6 +543,10 @@ php artisan billing:health
 ```
 
 ---
+
+## Non-custodial by design
+
+The package is designed so that the platform does not hold funds: payments settle into accounts the merchant (the county) owns, and the package only records, routes, reconciles and instructs. `DestinationGuard` refuses a settlement destination marked as platform-owned and allows a `demo` owner only outside production. See [docs/NON_CUSTODIAL.md](docs/NON_CUSTODIAL.md). A county or bidder should get its own legal opinion on licensing.
 
 ## Architecture
 

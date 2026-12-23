@@ -83,7 +83,7 @@ class AirtelMoneyProvider extends BasePaymentProvider
         $this->logRequest('POST', $this->baseUrl.'/merchant/v2/payments/', $payload);
 
         $response = Http::withToken($token)
-            ->withHeaders(['X-Country' => $country])
+            ->withHeaders(['X-Country' => $country, 'X-Currency' => $effectiveCurrency])
             ->post($this->baseUrl.'/merchant/v2/payments/', $payload);
 
         $data = $this->asArray($response->json());
@@ -102,8 +102,16 @@ class AirtelMoneyProvider extends BasePaymentProvider
         ];
     }
 
-    #[\Override]
-    public function refund(string $providerPaymentId, ?int $amount = null, array $options = []): array
+    /**
+     * Pay money out to a wallet (B2C disbursement). Needs the merchant `pin`
+     * option: Airtel wants it encrypted with its RSA key, so pass it already
+     * encrypted. This is a payout, not a refund of a collection; use refund()
+     * to return a collection.
+     *
+     * @param  array<string, mixed>  $options
+     * @return array{success: bool, provider_refund_id: string|null, status: string, metadata: array<string, mixed>}
+     */
+    public function disburse(?int $amount = null, array $options = []): array
     {
         $phone = $this->optionNullableString($options, 'phone');
 
@@ -116,7 +124,7 @@ class AirtelMoneyProvider extends BasePaymentProvider
             ];
         }
 
-        $reference = $this->optionString($options, 'reference', 'REF-'.uniqid());
+        $reference = $this->optionString($options, 'reference', 'DIS-'.uniqid());
         $token = $this->getAccessToken();
 
         $payload = [
@@ -152,21 +160,80 @@ class AirtelMoneyProvider extends BasePaymentProvider
         ];
     }
 
+    /**
+     * Refund a completed collection through Airtel's refund API
+     * (POST /standard/v1/payments/refund). Airtel refunds the whole
+     * collection: a partial amount is refused. The airtel_money_id the refund
+     * needs is read from the collection's transaction enquiry.
+     *
+     * Reference: https://developers.airtel.africa/documentation (a rendered
+     * portal; the shape follows the long-standing public Open API and the
+     * PayOrchestra airtel-money connector).
+     */
+    #[\Override]
+    public function refund(string $providerPaymentId, ?int $amount = null, array $options = []): array
+    {
+        $token = $this->getAccessToken();
+        $enquiry = Http::withToken($token)
+            ->withHeaders(['X-Country' => $this->country, 'X-Currency' => $this->currency])
+            ->get($this->baseUrl.'/standard/v1/payments/'.rawurlencode($providerPaymentId));
+
+        $status = $this->jsonNullableString($enquiry, 'data.transaction.status');
+        $moneyId = $this->jsonNullableString($enquiry, 'data.transaction.airtel_money_id');
+
+        if ($status !== 'TS' || $moneyId === null) {
+            return [
+                'success' => false,
+                'provider_refund_id' => null,
+                'status' => 'failed',
+                'metadata' => ['error' => 'Only a completed Airtel Money collection with an Airtel money id can be refunded.'],
+            ];
+        }
+
+        $original = $this->jsonNullableInt($enquiry, 'data.transaction.amount');
+        if ($amount !== null && $original !== null && $amount !== $original * 100) {
+            return [
+                'success' => false,
+                'provider_refund_id' => null,
+                'status' => 'failed',
+                'metadata' => ['error' => 'Airtel Money refunds the whole collection; a partial refund is not supported.'],
+            ];
+        }
+
+        $payload = ['transaction' => ['airtel_money_id' => $moneyId]];
+        $this->logRequest('POST', $this->baseUrl.'/standard/v1/payments/refund', $payload);
+
+        $response = Http::withToken($token)
+            ->withHeaders(['X-Country' => $this->country, 'X-Currency' => $this->currency])
+            ->post($this->baseUrl.'/standard/v1/payments/refund', $payload);
+
+        $statusCode = $this->jsonString($response, 'status.code', '');
+        $success = $statusCode === '200' || $statusCode === 'DP00800001001' || $response->json('status.success') === true;
+        $refundStatus = $this->jsonNullableString($response, 'data.transaction.status');
+
+        return [
+            'success' => $success,
+            'provider_refund_id' => $this->jsonNullableString($response, 'data.transaction.id') ?? $providerPaymentId,
+            'status' => $success ? ($refundStatus === 'TS' ? 'completed' : 'pending') : 'failed',
+            'metadata' => $this->asArray($response->json()),
+        ];
+    }
+
     #[\Override]
     public function getPaymentStatus(string $providerPaymentId): string
     {
         $token = $this->getAccessToken();
 
         $response = Http::withToken($token)
-            ->withHeaders(['X-Country' => $this->country])
-            ->get($this->baseUrl.'/standard/v2/payments/'.$providerPaymentId);
+            ->withHeaders(['X-Country' => $this->country, 'X-Currency' => $this->currency])
+            ->get($this->baseUrl.'/standard/v1/payments/'.rawurlencode($providerPaymentId));
 
         $status = $this->jsonNullableString($response, 'data.transaction.status');
 
+        // TS success, TF failed, TE expired, TIP in progress, TA ambiguous (money may still arrive: pending).
         return match ($status) {
             'TS' => 'completed',
-            'TF' => 'failed',
-            'TA' => 'cancelled',
+            'TF', 'TE' => 'failed',
             default => 'pending',
         };
     }

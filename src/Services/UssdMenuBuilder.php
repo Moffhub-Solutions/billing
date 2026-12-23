@@ -7,6 +7,7 @@ namespace Moffhub\Billing\Services;
 use Illuminate\Database\Eloquent\Model;
 use Moffhub\Billing\Contracts\BillableInterface;
 use Moffhub\Billing\Contracts\PaymentProviderInterface;
+use Moffhub\Billing\Exceptions\BillableModelNotConfiguredException;
 use Moffhub\Billing\Models\Plan;
 use Moffhub\Billing\PaymentManager;
 
@@ -425,8 +426,12 @@ class UssdMenuBuilder
      */
     public function resolveBillable(string $phoneNumber): ?BillableInterface
     {
-        $modelClassRaw = config('billing.billable_model', 'App\\Models\\Company');
-        $modelClass = is_string($modelClassRaw) ? $modelClassRaw : 'App\\Models\\Company';
+        try {
+            $modelClass = billing_billable_model();
+        } catch (BillableModelNotConfiguredException) {
+            return null;
+        }
+
         $phoneFieldRaw = config('billing.ussd.phone_field', 'phone');
         $phoneField = is_string($phoneFieldRaw) ? $phoneFieldRaw : 'phone';
 
@@ -435,10 +440,6 @@ class UssdMenuBuilder
         }
 
         $model = new $modelClass;
-
-        if (! $model instanceof Model) {
-            return null;
-        }
 
         $resolved = $model->newQuery()
             ->where($phoneField, $phoneNumber)

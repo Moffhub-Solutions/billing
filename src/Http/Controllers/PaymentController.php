@@ -13,6 +13,7 @@ use Moffhub\Billing\Http\Resources\PaymentResource;
 use Moffhub\Billing\Models\Payment;
 use Moffhub\Billing\PaymentManager;
 use Moffhub\Billing\Services\SplitPaymentService;
+use Moffhub\Billing\Services\WalletTopUpService;
 
 class PaymentController extends BillingController
 {
@@ -305,6 +306,9 @@ class PaymentController extends BillingController
                     'refunds' => array_merge(is_array($history) ? $history : [], [$result]),
                 ]),
             ]);
+
+            // A refunded wallet top-up takes its credits back (no-op for any other payment).
+            app(WalletTopUpService::class)->reversePayment($paymentModel->refresh(), $newRefunded);
         }
 
         $fresh = $paymentModel->fresh();

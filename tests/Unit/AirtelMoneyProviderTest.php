@@ -136,17 +136,59 @@ class AirtelMoneyProviderTest extends BaseTestCase
         $this->assertEquals('TXN-12345', $result['provider_payment_id']);
     }
 
-    // ─── Refund ────────────────────────────────────────────────────────
+    // ─── Refund and disbursement ───────────────────────────────────────
 
-    public function test_refund_requires_phone(): void
+    public function test_refund_returns_the_whole_collection_through_the_refund_api(): void
     {
+        Cache::flush();
+
+        Http::fake([
+            '*/auth/oauth2/token' => Http::response(['access_token' => 'test_token']),
+            '*/standard/v1/payments/refund' => Http::response([
+                'status' => ['code' => '200', 'success' => true],
+                'data' => ['transaction' => ['id' => 'RF-1', 'status' => 'TS']],
+            ]),
+            '*/standard/v1/payments/TXN-12345' => Http::response([
+                'data' => ['transaction' => ['status' => 'TS', 'airtel_money_id' => 'AM-12345', 'amount' => 50]],
+            ]),
+        ]);
+
         $result = $this->provider->refund('TXN-12345', 5000);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('completed', $result['status']);
+        $this->assertSame('RF-1', $result['provider_refund_id']);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/standard/v1/payments/refund')
+            && $r['transaction']['airtel_money_id'] === 'AM-12345'
+            && $r->hasHeader('X-Currency', 'KES'));
+    }
+
+    public function test_refund_refuses_a_collection_that_is_not_completed_or_a_partial_amount(): void
+    {
+        Cache::flush();
+
+        Http::fake([
+            '*/auth/oauth2/token' => Http::response(['access_token' => 'test_token']),
+            '*/standard/v1/payments/PENDING' => Http::response(['data' => ['transaction' => ['status' => 'TIP']]]),
+            '*/standard/v1/payments/DONE' => Http::response(['data' => ['transaction' => ['status' => 'TS', 'airtel_money_id' => 'AM-1', 'amount' => 50]]]),
+        ]);
+
+        $this->assertFalse($this->provider->refund('PENDING')['success']);
+        $partial = $this->provider->refund('DONE', 2000);
+        $this->assertFalse($partial['success']);
+        $this->assertStringContainsString('whole collection', json_encode($partial['metadata'], JSON_THROW_ON_ERROR));
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/payments/refund'));
+    }
+
+    public function test_disburse_requires_phone(): void
+    {
+        $result = $this->provider->disburse(5000);
 
         $this->assertFalse($result['success']);
         $this->assertEquals('failed', $result['status']);
     }
 
-    public function test_refund_success(): void
+    public function test_disburse_success(): void
     {
         Cache::flush();
 
@@ -169,7 +211,7 @@ class AirtelMoneyProviderTest extends BaseTestCase
             ]),
         ]);
 
-        $result = $this->provider->refund('TXN-12345', 5000, [
+        $result = $this->provider->disburse(5000, [
             'phone' => '0733123456',
         ]);
 
@@ -185,7 +227,7 @@ class AirtelMoneyProviderTest extends BaseTestCase
 
         Http::fake([
             '*/auth/oauth2/token' => Http::response(['access_token' => 'test_token']),
-            '*/standard/v2/payments/*' => Http::response([
+            '*/standard/v1/payments/*' => Http::response([
                 'data' => [
                     'transaction' => [
                         'status' => 'TS',
@@ -203,7 +245,7 @@ class AirtelMoneyProviderTest extends BaseTestCase
 
         Http::fake([
             '*/auth/oauth2/token' => Http::response(['access_token' => 'test_token']),
-            '*/standard/v2/payments/*' => Http::response([
+            '*/standard/v1/payments/*' => Http::response([
                 'data' => [
                     'transaction' => [
                         'status' => 'TF',
@@ -213,6 +255,20 @@ class AirtelMoneyProviderTest extends BaseTestCase
         ]);
 
         $this->assertEquals('failed', $this->provider->getPaymentStatus('TXN-12345'));
+    }
+
+    public function test_get_payment_status_expired_is_failed_and_in_progress_is_pending(): void
+    {
+        Cache::flush();
+
+        Http::fake([
+            '*/auth/oauth2/token' => Http::response(['access_token' => 'test_token']),
+            '*/standard/v1/payments/EXP' => Http::response(['data' => ['transaction' => ['status' => 'TE']]]),
+            '*/standard/v1/payments/WAIT' => Http::response(['data' => ['transaction' => ['status' => 'TIP']]]),
+        ]);
+
+        $this->assertEquals('failed', $this->provider->getPaymentStatus('EXP'));
+        $this->assertEquals('pending', $this->provider->getPaymentStatus('WAIT'));
     }
 
     // ─── Webhook ───────────────────────────────────────────────────────

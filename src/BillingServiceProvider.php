@@ -9,13 +9,17 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
+use Moffhub\Billing\Contracts\BillableResolver;
 use Moffhub\Billing\Contracts\FeatureResolverInterface;
 use Moffhub\Billing\Contracts\PaymentProviderInterface;
 use Moffhub\Billing\Contracts\TaxCalculatorInterface;
+use Moffhub\Billing\Events\PaymentReceived;
+use Moffhub\Billing\Events\PaymentRefundReversed;
 use Moffhub\Billing\Http\Controllers\StandingOrderWebhookController;
 use Moffhub\Billing\Http\Controllers\UssdController;
 use Moffhub\Billing\Http\Controllers\WebhookController;
@@ -24,10 +28,12 @@ use Moffhub\Billing\Http\Middleware\CheckPlanAccess;
 use Moffhub\Billing\Http\Middleware\CheckUsageLimit;
 use Moffhub\Billing\Http\Middleware\EnsureBillingAdmin;
 use Moffhub\Billing\Http\Middleware\RequireSubscription;
+use Moffhub\Billing\Listeners\SettleWalletTopUp;
 use Moffhub\Billing\Security\FieldEncryptor;
 use Moffhub\Billing\Services\BillingService;
 use Moffhub\Billing\Services\BillingSettings;
 use Moffhub\Billing\Services\CouponService;
+use Moffhub\Billing\Services\DefaultBillableResolver;
 use Moffhub\Billing\Services\FeatureResolver;
 use Moffhub\Billing\Services\InvoiceService;
 use Moffhub\Billing\Services\KenyanTaxCalculator;
@@ -36,6 +42,8 @@ use Moffhub\Billing\Services\StandingOrderService;
 use Moffhub\Billing\Services\UsageService;
 use Moffhub\Billing\Services\UssdMenuBuilder;
 use Moffhub\Billing\Services\UssdSessionManager;
+use Moffhub\Billing\Services\WalletService;
+use Moffhub\Billing\Services\WalletTopUpService;
 
 class BillingServiceProvider extends ServiceProvider
 {
@@ -55,6 +63,24 @@ class BillingServiceProvider extends ServiceProvider
         $this->app->singleton(CouponService::class);
 
         $this->app->singleton(FieldEncryptor::class);
+
+        // Bank host-to-host: the registry holds the linked accounts (max 24), the manager is the host's entry point.
+        $this->app->singleton(Bank\Links\BankLinkRegistry::class, function (): Bank\Links\BankLinkRegistry {
+            $registry = new Bank\Links\BankLinkRegistry;
+
+            /** @var array<string, array<string, mixed>> $links */
+            $links = (array) config('billing.bank.links', []);
+
+            foreach ($links as $id => $config) {
+                $registry->add(new Bank\Links\BankLink((string) $id, is_string($config['label'] ?? null) ? $config['label'] : (string) $id, $config));
+            }
+
+            return $registry;
+        });
+        $this->app->singleton(Bank\BankManager::class);
+
+        // Hosts with accounting periods bind their own PeriodGuard; every date is open by default.
+        $this->app->bindIf(Contracts\PeriodGuard::class, Refunds\NullPeriodGuard::class);
 
         $this->app->singleton(PaystackSplitApi::class, function (): PaystackSplitApi {
             $secret = config('billing.providers.paystack.secret_key');
@@ -94,6 +120,25 @@ class BillingServiceProvider extends ServiceProvider
             return $app->make(KenyanTaxCalculator::class);
         });
 
+        $this->app->singleton(BillableResolver::class, function ($app): BillableResolver {
+            $custom = config('billing.billable_resolver');
+
+            if (is_string($custom) && $custom !== '') {
+                $resolver = $app->make($custom);
+
+                if (! $resolver instanceof BillableResolver) {
+                    throw new \RuntimeException('billing.billable_resolver must implement '.BillableResolver::class.", got {$custom}.");
+                }
+
+                return $resolver;
+            }
+
+            return $app->make(DefaultBillableResolver::class);
+        });
+
+        $this->app->singleton(WalletService::class);
+        $this->app->singleton(WalletTopUpService::class);
+
         $this->app->singleton(InvoiceService::class);
         $this->app->singleton(StandingOrderService::class);
 
@@ -130,12 +175,22 @@ class BillingServiceProvider extends ServiceProvider
         }
 
         $this->validateConfig();
+        $this->registerWalletListeners();
         $this->configureRateLimiting();
         $this->registerMiddleware();
         $this->registerRoutes();
         $this->registerWebhookRoutes();
         $this->registerUssdRoutes();
         $this->registerBladeDirectives();
+    }
+
+    /**
+     * Credit a wallet when a top-up payment completes, claw credits back when one is refunded.
+     */
+    protected function registerWalletListeners(): void
+    {
+        Event::listen(PaymentReceived::class, [SettleWalletTopUp::class, 'handlePaymentReceived']);
+        Event::listen(PaymentRefundReversed::class, [SettleWalletTopUp::class, 'handleRefundReversed']);
     }
 
     /**
@@ -190,6 +245,8 @@ class BillingServiceProvider extends ServiceProvider
         'payment_proofs',
         'standing_orders',
         'standing_order_executions',
+        'wallets',
+        'wallet_transactions',
     ];
 
     /**
@@ -330,6 +387,9 @@ class BillingServiceProvider extends ServiceProvider
                 Route::post('/stanbic', [WebhookController::class, 'stanbic'])->name('billing.webhooks.stanbic');
                 Route::post('/ncba', [WebhookController::class, 'ncba'])->name('billing.webhooks.ncba');
                 Route::post('/intasend', [WebhookController::class, 'intasend'])->name('billing.webhooks.intasend');
+                Route::post('/equitel', [WebhookController::class, 'equitel'])->name('billing.webhooks.equitel');
+                Route::post('/pesaflow', [WebhookController::class, 'pesaflow'])->name('billing.webhooks.pesaflow');
+                Route::post('/unionpay', [WebhookController::class, 'unionpay'])->name('billing.webhooks.unionpay');
                 Route::post('/payorchestra', [WebhookController::class, 'payorchestra'])->name('billing.webhooks.payorchestra');
             });
     }
@@ -381,7 +441,7 @@ class BillingServiceProvider extends ServiceProvider
     {
         $providerValue = config('billing.default_provider');
         $provider = is_string($providerValue) ? $providerValue : '';
-        $validProviders = ['payorchestra', 'mpesa', 'paystack', 'flutterwave', 'pesapal', 'airtel', 'tkash', 'kcb', 'jenga', 'coopbank', 'stanbic', 'ncba', 'intasend', 'manual'];
+        $validProviders = ['payorchestra', 'mpesa', 'paystack', 'flutterwave', 'pesapal', 'airtel', 'tkash', 'kcb', 'jenga', 'coopbank', 'stanbic', 'ncba', 'intasend', 'equitel', 'pesaflow', 'unionpay', 'cbk', 'manual'];
 
         if ($provider !== '' && ! in_array($provider, $validProviders, true)) {
             Log::warning("Billing: Unrecognized default provider '{$provider}'. Valid providers: ".implode(', ', $validProviders));
@@ -454,10 +514,10 @@ class BillingServiceProvider extends ServiceProvider
             return $user;
         }
 
-        $relationValue = config('billing.billable_relation', 'company');
-        $relation = is_string($relationValue) ? $relationValue : 'company';
+        $relationValue = config('billing.billable_relation');
+        $relation = is_string($relationValue) ? $relationValue : '';
 
-        if (! method_exists($user, $relation)) {
+        if ($relation === '' || ! method_exists($user, $relation)) {
             return null;
         }
 
@@ -475,10 +535,10 @@ class BillingServiceProvider extends ServiceProvider
             return $user;
         }
 
-        $relationValue = config('billing.billable_relation', 'company');
-        $relation = is_string($relationValue) ? $relationValue : 'company';
+        $relationValue = config('billing.billable_relation');
+        $relation = is_string($relationValue) ? $relationValue : '';
 
-        if (! method_exists($user, $relation)) {
+        if ($relation === '' || ! method_exists($user, $relation)) {
             return null;
         }
 

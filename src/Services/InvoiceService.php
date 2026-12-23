@@ -168,6 +168,14 @@ class InvoiceService
     }
 
     /**
+     * The next invoice number, for callers that build their own invoices (for example usage invoices).
+     */
+    public function nextInvoiceNumber(): string
+    {
+        return $this->generateInvoiceNumber();
+    }
+
+    /**
      * Generate a sequential invoice number.
      *
      * The prefix is runtime-overridable, but resolved globally: the sequence it

@@ -87,8 +87,12 @@ class PaymentManagerTest extends BaseTestCase
         $this->assertContains('ncba', $providers);
         $this->assertContains('intasend', $providers);
         $this->assertContains('payorchestra', $providers);
+        $this->assertContains('equitel', $providers);
+        $this->assertContains('pesaflow', $providers);
+        $this->assertContains('unionpay', $providers);
+        $this->assertContains('cbk', $providers);
         $this->assertContains('manual', $providers);
-        $this->assertCount(14, $providers);
+        $this->assertCount(18, $providers);
     }
 
     public function test_is_provider_configured_manual(): void

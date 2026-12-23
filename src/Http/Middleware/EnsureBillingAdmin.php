@@ -47,10 +47,10 @@ class EnsureBillingAdmin
             return $user->isBillingAdmin();
         }
 
-        $relationConfig = config('billing.billable_relation', 'company');
-        $relation = is_string($relationConfig) ? $relationConfig : 'company';
+        $relationConfig = config('billing.billable_relation');
+        $relation = is_string($relationConfig) ? $relationConfig : '';
 
-        if (method_exists($user, $relation)) {
+        if ($relation !== '' && method_exists($user, $relation)) {
             $billable = $user->{$relation};
 
             if ($billable instanceof BillableInterface) {

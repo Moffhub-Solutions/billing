@@ -5,15 +5,21 @@ declare(strict_types=1);
 namespace Moffhub\Billing\Traits;
 
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Moffhub\Billing\Contracts\PaymentProviderInterface;
+use Moffhub\Billing\Enums\WalletSource;
+use Moffhub\Billing\Exceptions\InsufficientCreditsException;
 use Moffhub\Billing\Models\CouponRedemption;
 use Moffhub\Billing\Models\Payment;
 use Moffhub\Billing\Models\PaymentToken;
 use Moffhub\Billing\Models\Subscription;
 use Moffhub\Billing\Models\UsageRecord;
+use Moffhub\Billing\Models\Wallet;
+use Moffhub\Billing\Models\WalletTransaction;
 use Moffhub\Billing\PaymentManager;
 use Moffhub\Billing\Providers\PayOrchestraProvider;
 use Moffhub\Billing\Services\SubscriptionBuilder;
+use Moffhub\Billing\Services\WalletService;
 
 trait Billable
 {
@@ -282,5 +288,55 @@ trait Billable
         ]);
 
         return $provider->createHostedSession($amount, $currency, $options);
+    }
+
+    // ─── Prepaid wallet (credits) ──────────────────────────────────────
+
+    /**
+     * The prepaid wallet row (null until the first credit or debit).
+     *
+     * @return MorphOne<Wallet, $this>
+     */
+    public function wallet(): MorphOne
+    {
+        return $this->morphOne(Wallet::class, 'billable');
+    }
+
+    /**
+     * Credits available. What a credit means is the app's decision.
+     */
+    public function walletBalance(): int
+    {
+        return app(WalletService::class)->balance($this);
+    }
+
+    /**
+     * Whether a debit of $amount credits would succeed now.
+     */
+    public function canAfford(int $amount, ?int $overdraft = null): bool
+    {
+        return app(WalletService::class)->canAfford($this, $amount, $overdraft);
+    }
+
+    /**
+     * Spend credits. Pass an idempotency key so a retry cannot spend twice.
+     *
+     * @param  array<string, mixed>  $metadata
+     *
+     * @throws InsufficientCreditsException
+     */
+    public function chargeCredits(int $amount, ?string $key = null, ?string $description = null, array $metadata = [], ?int $overdraft = null): WalletTransaction
+    {
+        return app(WalletService::class)->debit($this, $amount, $key, $description, $metadata, WalletSource::Usage, $overdraft);
+    }
+
+    /**
+     * Add credits (a grant, a free trial, a manual top-up).
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    public function addCredits(int $amount, WalletSource|string $source = WalletSource::Admin, ?string $key = null, ?string $description = null, array $metadata = []): WalletTransaction
+    {
+        return app(WalletService::class)->credit($this, $amount, $source, $key, $description, $metadata);
     }
 }

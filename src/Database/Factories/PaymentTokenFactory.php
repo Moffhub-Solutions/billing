@@ -19,7 +19,7 @@ class PaymentTokenFactory extends Factory
     {
         return [
             'ulid' => Str::ulid()->toBase32(),
-            'billable_type' => config('billing.billable_model', 'App\\Models\\Company'),
+            'billable_type' => billing_billable_model(),
             'billable_id' => 1,
             'provider' => 'mpesa',
             'token_type' => 'phone',

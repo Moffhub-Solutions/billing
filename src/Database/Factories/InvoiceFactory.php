@@ -26,8 +26,7 @@ class InvoiceFactory extends Factory
         $taxRate = 16.0;
         $taxAmount = (int) round($subtotal * ($taxRate / 100));
 
-        $billableModelRaw = config('billing.billable_model', 'App\\Models\\Company');
-        $billableModel = is_string($billableModelRaw) ? $billableModelRaw : 'App\\Models\\Company';
+        $billableModel = billing_billable_model();
 
         return [
             'ulid' => Str::ulid()->toBase32(),

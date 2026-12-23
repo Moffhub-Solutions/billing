@@ -22,7 +22,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table(billing_table('payments', 'billing_payments'), function (Blueprint $table): void {
-            $table->dropIndex([billing_table('payments', 'billing_payments').'_payment_group_index']);
+            $table->dropIndex(billing_table('payments', 'billing_payments').'_payment_group_index');
             $table->dropColumn(['payment_group', 'group_sequence', 'group_size']);
         });
     }

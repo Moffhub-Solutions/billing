@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Moffhub\Billing\Database\Factories\PaymentFactory;
 use Moffhub\Billing\Enums\PaymentMethod;
 use Moffhub\Billing\Enums\PaymentStatus;
+use Moffhub\Billing\Geo\PaymentGeo;
 
 /**
  * @property int $id
@@ -32,6 +33,10 @@ use Moffhub\Billing\Enums\PaymentStatus;
  * @property int|null $group_sequence
  * @property int|null $group_size
  * @property PaymentMethod|null $payment_method
+ * @property string|null $lat
+ * @property string|null $lng
+ * @property string|null $accuracy_m
+ * @property string|null $device_id
  * @property array<string, mixed>|null $metadata
  * @property Carbon|null $paid_at
  * @property Carbon|null $failed_at
@@ -53,6 +58,14 @@ class Payment extends Model
     }
 
     protected $guarded = ['id'];
+
+    #[\Override]
+    protected static function booted(): void
+    {
+        static::creating(static function (self $payment): void {
+            PaymentGeo::fill($payment);
+        });
+    }
 
     #[\Override]
     protected function casts(): array

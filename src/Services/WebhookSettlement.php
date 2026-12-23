@@ -120,6 +120,9 @@ class WebhookSettlement
                     $payment->payment_method?->value,
                     $payment->provider_reference,
                 );
+            } elseif ($newStatus === PaymentStatus::REFUNDED) {
+                // A refunded wallet top-up takes its credits back (no-op for any other payment).
+                app(WalletTopUpService::class)->reversePayment($payment);
             } elseif ($newStatus === PaymentStatus::FAILED) {
                 $failureReasonRaw = $metadata['failure_reason'] ?? 'Webhook reported failure';
                 $failureReason = is_string($failureReasonRaw) ? $failureReasonRaw : 'Webhook reported failure';

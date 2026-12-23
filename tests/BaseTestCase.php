@@ -43,6 +43,7 @@ abstract class BaseTestCase extends TestCase
         $config->set('billing.currency', 'KES');
         $config->set('billing.default_provider', 'manual');
         $config->set('billing.billable_model', Company::class);
+        $config->set('billing.billable_relation', 'company');
         $config->set('billing.features.cache_ttl', 0); // Disable cache in tests
         $config->set('billing.security.encrypt_at_rest', false); // Off by default in tests
     }

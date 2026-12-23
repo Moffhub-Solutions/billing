@@ -19,7 +19,7 @@ class UsageEventFactory extends Factory
     {
         return [
             'ulid' => Str::ulid()->toBase32(),
-            'billable_type' => config('billing.billable_model', 'App\\Models\\Company'),
+            'billable_type' => billing_billable_model(),
             'billable_id' => 1,
             'feature_slug' => fake()->slug(2),
             'quantity' => fake()->numberBetween(1, 10),

@@ -14,6 +14,7 @@ use Moffhub\Billing\Http\Controllers\SubscriptionAddonController;
 use Moffhub\Billing\Http\Controllers\SubscriptionController;
 use Moffhub\Billing\Http\Controllers\UnmatchedPaymentController;
 use Moffhub\Billing\Http\Controllers\UsageController;
+use Moffhub\Billing\Http\Controllers\WalletController;
 
 /*
 |--------------------------------------------------------------------------
@@ -135,3 +136,13 @@ Route::prefix('invoices')->group(function (): void {
     Route::post('/{invoice}/void', [InvoiceController::class, 'void'])->middleware('billing.admin')->name('billing.invoices.void');
     Route::post('/{invoice}/mark-paid', [InvoiceController::class, 'markPaid'])->middleware('billing.admin')->name('billing.invoices.mark-paid');
 });
+
+// ─── Prepaid wallet (credits) ──────────────────────────────────────────
+if (config('billing.wallet.routes', true)) {
+    Route::prefix('wallet')->group(function (): void {
+        Route::get('/', [WalletController::class, 'show'])->name('billing.wallet.show');
+        Route::get('/transactions', [WalletController::class, 'transactions'])->name('billing.wallet.transactions');
+        Route::get('/packs', [WalletController::class, 'packs'])->name('billing.wallet.packs');
+        Route::post('/top-up', [WalletController::class, 'topUp'])->name('billing.wallet.top-up');
+    });
+}

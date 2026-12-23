@@ -21,7 +21,7 @@ class StandingOrderFactory extends Factory
     {
         return [
             'ulid' => Str::ulid()->toBase32(),
-            'billable_type' => config('billing.billable_model', 'App\\Models\\Company'),
+            'billable_type' => billing_billable_model(),
             'billable_id' => 1,
             'provider' => 'mpesa',
             'provider_reference' => 'ref-'.Str::lower(Str::random(10)),

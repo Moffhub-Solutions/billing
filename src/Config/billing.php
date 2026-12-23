@@ -69,10 +69,12 @@ return [
     |--------------------------------------------------------------------------
     |
     | The model class that represents your billable entity. This is typically
-    | your User, Team, Company, or Organization model.
+    | your User, Team, Company, or Organization model. There is no default:
+    | features that must name the class (factories, USSD lookup) throw a
+    | clear BillableModelNotConfiguredException when this is null.
     |
     */
-    'billable_model' => env('BILLING_BILLABLE_MODEL', 'App\\Models\\Company'),
+    'billable_model' => env('BILLING_BILLABLE_MODEL'),
 
     /*
     |--------------------------------------------------------------------------
@@ -83,10 +85,26 @@ return [
     | belongs to Company, Company is billable), specify the relationship
     | method on the User model that returns the billable.
     |
-    | Set to null if User is itself the billable.
+    | Set to null (the default) if User is itself the billable.
     |
     */
-    'billable_relation' => 'company',
+    'billable_relation' => env('BILLING_BILLABLE_RELATION'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Billable Resolver
+    |--------------------------------------------------------------------------
+    |
+    | A class implementing Moffhub\Billing\Contracts\BillableResolver, used by
+    | the REST controllers and the feature/plan/usage/subscribed middleware to
+    | find the billable for a request. Leave null for the default behaviour:
+    | the signed-in user when it is itself billable, otherwise the relation
+    | named in billable_relation. Set it when the signed-in user is not the
+    | billable and no single relation expresses the link (staff acting for a
+    | client, API keys, route-bound tenants).
+    |
+    */
+    'billable_resolver' => null,
 
     /*
     |--------------------------------------------------------------------------
@@ -172,6 +190,39 @@ return [
 
         // Allow overage (continue tracking beyond limit) or hard-stop
         'allow_overage' => false,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Prepaid wallet (credits)
+    |--------------------------------------------------------------------------
+    |
+    | An optional prepaid balance of credits per billable, next to (never
+    | instead of) subscriptions and invoices: the app decides per billable
+    | which model it uses. The package stores whole credits and debits whatever
+    | integer the caller passes; what a credit means (one SMS, three SMS
+    | segments, one lookup) is the app's definition. Money only appears when a
+    | wallet is topped up through a credit pack.
+    |
+    | allow_negative / overdraft_limit: let debits take the balance below zero
+    |   (limit in credits, null = unlimited when allow_negative is on). A caller
+    |   can also pass an overdraft to a single debit.
+    | low_balance_threshold: default threshold in credits (null = none); a
+    |   wallet can set its own. WalletLowBalance fires once per crossing.
+    | packs: slug => name, credits, price (minor units), currency.
+    | allow_custom_topup: let start() take explicit credits and price.
+    | routes: wallet REST endpoints (only when billing.routes.enabled is true).
+    |
+    */
+    'wallet' => [
+        'allow_negative' => (bool) env('BILLING_WALLET_ALLOW_NEGATIVE', false),
+        'overdraft_limit' => env('BILLING_WALLET_OVERDRAFT_LIMIT') === null ? null : (int) env('BILLING_WALLET_OVERDRAFT_LIMIT'),
+        'low_balance_threshold' => env('BILLING_WALLET_LOW_BALANCE') === null ? null : (int) env('BILLING_WALLET_LOW_BALANCE'),
+        'packs' => [
+            // 'starter' => ['name' => 'Starter', 'credits' => 1000, 'price' => 100000, 'currency' => 'KES'],
+        ],
+        'allow_custom_topup' => (bool) env('BILLING_WALLET_CUSTOM_TOPUP', false),
+        'routes' => (bool) env('BILLING_WALLET_ROUTES', true),
     ],
 
     /*
@@ -379,6 +430,50 @@ return [
             ],
         ],
 
+        'equitel' => [
+            // Equitel (Equity wallet) through the Jenga API. CONTRACT ASSUMED, see Providers\Support\EquitelMapper.
+            'driver' => env('EQUITEL_DRIVER', 'live'), // live, or sandbox (deterministic, no network)
+            'api_key' => env('EQUITEL_API_KEY'),
+            'merchant_code' => env('EQUITEL_MERCHANT_CODE'),
+            'consumer_secret' => env('EQUITEL_CONSUMER_SECRET'),
+            'account_number' => env('EQUITEL_ACCOUNT_NUMBER'),
+            'merchant_name' => env('EQUITEL_MERCHANT_NAME'),
+            'private_key_path' => env('EQUITEL_PRIVATE_KEY_PATH'), // RSA key registered with Equity
+            'environment' => env('EQUITEL_ENVIRONMENT', 'sandbox'), // sandbox (UAT) or production
+            'callback_url' => env('EQUITEL_CALLBACK_URL'),
+            'base_url' => env('EQUITEL_BASE_URL'),
+        ],
+
+        'pesaflow' => [
+            // eCitizen (Pesaflow Integration Specification v1.5.0).
+            'driver' => env('PESAFLOW_DRIVER', 'live'), // live, or sandbox (deterministic, no network)
+            'api_client_id' => env('PESAFLOW_API_CLIENT_ID'),
+            'secret' => env('PESAFLOW_SECRET'),
+            'key' => env('PESAFLOW_KEY'), // HMAC signing key
+            'service_id' => env('PESAFLOW_SERVICE_ID'),
+            'consumer_key' => env('PESAFLOW_CONSUMER_KEY'), // Create Invoice API token
+            'consumer_secret' => env('PESAFLOW_CONSUMER_SECRET'),
+            'environment' => env('PESAFLOW_ENVIRONMENT', 'sandbox'), // sandbox (test.pesaflow.com) or production
+            'callback_url' => env('PESAFLOW_CALLBACK_URL'), // IPN (notification) URL
+            'notification_auth' => env('PESAFLOW_NOTIFICATION_AUTH', 'status_api'), // status_api, or token_hash (formula assumed)
+            'base_url' => env('PESAFLOW_BASE_URL'),
+        ],
+
+        'unionpay' => [
+            // UnionPay cards through a Kenyan acquirer's hosted checkout. GENERIC CONTRACT, see Providers\Support\UnionPayMapper.
+            'driver' => env('UNIONPAY_DRIVER', 'live'), // live, or sandbox (deterministic, no network)
+            'base_url' => env('UNIONPAY_BASE_URL'), // acquirer API host (https)
+            'merchant_id' => env('UNIONPAY_MERCHANT_ID'),
+            'signing_secret' => env('UNIONPAY_SIGNING_SECRET'),
+            'acquirer' => env('UNIONPAY_ACQUIRER', 'other'), // kcb, equity, absa, interswitch or other (informational)
+            'callback_url' => env('UNIONPAY_CALLBACK_URL'),
+        ],
+
+        'cbk' => [
+            // Scope stub: CBK has published no gateway interface. Only the sandbox runs.
+            'driver' => env('CBK_DRIVER', 'live'),
+        ],
+
         'kcb' => [
             'api_key' => env('KCB_API_KEY'),
             'api_secret' => env('KCB_API_SECRET'),
@@ -442,6 +537,9 @@ return [
     | Webhook Settings
     |--------------------------------------------------------------------------
     */
+    // Deterministic sandbox drivers (equitel, pesaflow, unionpay, cbk) refuse to run when APP_ENV is production unless this is true (a staging copy).
+    'allow_sandbox_in_production' => (bool) env('BILLING_ALLOW_SANDBOX_IN_PRODUCTION', false),
+
     'webhooks' => [
         'enabled' => env('BILLING_WEBHOOKS_ENABLED', true),
         'prefix' => env('BILLING_WEBHOOKS_PREFIX', 'billing/webhooks'),
@@ -569,5 +667,70 @@ return [
         'payment_proofs' => 'billing_payment_proofs',
         'standing_orders' => 'billing_standing_orders',
         'standing_order_executions' => 'billing_standing_order_executions',
+        'wallets' => 'billing_wallets',
+        'wallet_transactions' => 'billing_wallet_transactions',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Settlement reconciliation, transfer monitor and geo capture
+    |--------------------------------------------------------------------------
+    |
+    | settlement: bounds of the aggregator convenience fee in major units
+    |   (eCitizen: KES 5 to 100) and the amount tolerance when matching.
+    | monitoring: the County Revenue Fund transfer rule, in days (default 5,
+    |   assumed from the Mandera CPAC FY2024/25 audit finding), and how many days
+    |   before the limit a warning is raised.
+    | geo: record lat, lng, accuracy and device on payments when supplied.
+    |
+    */
+    'settlement' => [
+        'fee_min' => env('BILLING_SETTLEMENT_FEE_MIN', 5),
+        'fee_max' => env('BILLING_SETTLEMENT_FEE_MAX', 100),
+        'tolerance' => env('BILLING_SETTLEMENT_TOLERANCE', 0),
+    ],
+
+    'monitoring' => [
+        'day_limit' => env('BILLING_TRANSFER_DAY_LIMIT', 5),
+        'warn_days_before' => env('BILLING_TRANSFER_WARN_DAYS', 1),
+    ],
+
+    'geo' => [
+        'capture' => env('BILLING_GEO_CAPTURE', true),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Bank host-to-host (ISO 20022)
+    |--------------------------------------------------------------------------
+    |
+    | links: bank accounts linked at boot, id => settings (max 24). Settings are
+    |   those of Moffhub\Billing\Bank\BankConfig::from: bank_name (generic_iso20022,
+    |   kcb, equity, coop, ncba), environment (sandbox|production), account_number,
+    |   transport (https|sftp|mq), base_url, client_certificate, client_key,
+    |   signing_key, webhook_secret, certification_reference and so on. Links can
+    |   also be added at runtime with BankManager::link().
+    |
+    */
+    'bank' => [
+        'links' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Non-custodial guard
+    |--------------------------------------------------------------------------
+    |
+    | The platform is designed so that it does not hold funds: money settles
+    | straight into county-owned accounts. DestinationGuard refuses a
+    | destination marked `owner => platform`, or whose account number, shortcode
+    | or holder name is in `platform_identifiers` (comma separated). A demo
+    | owner is allowed only outside production. Set `enforce` to false to
+    | report without refusing.
+    |
+    */
+    'non_custodial' => [
+        'enforce' => (bool) env('BILLING_NON_CUSTODIAL_ENFORCE', true),
+        'platform_identifiers' => (string) env('BILLING_PLATFORM_IDENTIFIERS', ''),
     ],
 ];

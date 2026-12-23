@@ -24,8 +24,7 @@ class CouponRedemptionFactory extends Factory
         $originalAmount = is_int($originalAmountValue) ? $originalAmountValue : 250000;
         $discountAmount = (int) round($originalAmount * 0.2);
 
-        $billableModelRaw = config('billing.billable_model', 'App\\Models\\Company');
-        $billableModel = is_string($billableModelRaw) ? $billableModelRaw : 'App\\Models\\Company';
+        $billableModel = billing_billable_model();
 
         return [
             'billable_type' => $billableModel,
