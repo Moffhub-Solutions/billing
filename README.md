@@ -39,6 +39,10 @@ php artisan vendor:publish --tag=billing-migrations
 php artisan migrate
 ```
 
+Publishing migrations is safe to repeat: files you already have (matched by name, whatever their timestamp) are skipped, so after a package upgrade run the same command and only the new migrations are copied. `php artisan billing:health` warns when some are still unpublished, and a test can assert it with `(new \Moffhub\Billing\Services\MigrationAudit)->unpublished() === []`.
+
+The package config is merged under your published `config/billing.php` key by key, so options added in a newer release work without re-publishing. Run `php artisan billing:config-diff` to see which keys your copy lacks (`--fail` for CI).
+
 ### 3. Add the Billable Trait
 
 Add `Billable` to whichever model represents your paying entity (User, Team, Company, Organization). If the signed-in user is itself the billable nothing else is needed; if it belongs to the billable (for example `$user->company`) set `BILLING_BILLABLE_RELATION=company`; if neither fits (staff acting for a customer) implement `Moffhub\Billing\Contracts\BillableResolver` and point `billing.billable_resolver` at it:

@@ -111,4 +111,4 @@ if ($client->billing_mode === 'prepaid') {
 
 ## Configuration
 
-`billing.wallet`: `allow_negative`, `overdraft_limit`, `low_balance_threshold`, `packs`, `allow_custom_topup`, `routes`. Tables are `billing_wallets` and `billing_wallet_transactions` (names in `billing.tables`). Run `php artisan vendor:publish --tag=billing-migrations` and migrate.
+`billing.wallet`: `allow_negative`, `overdraft_limit`, `low_balance_threshold`, `packs`, `allow_custom_topup`, `routes`. Tables are `billing_wallets` and `billing_wallet_transactions` (names in `billing.tables`). Run `php artisan vendor:publish --tag=billing-migrations` (it only copies the migrations you do not have yet) and migrate.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Moffhub\Billing;
 
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Foundation\CachesConfiguration;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Auth;
@@ -37,6 +38,7 @@ use Moffhub\Billing\Services\DefaultBillableResolver;
 use Moffhub\Billing\Services\FeatureResolver;
 use Moffhub\Billing\Services\InvoiceService;
 use Moffhub\Billing\Services\KenyanTaxCalculator;
+use Moffhub\Billing\Services\MigrationAudit;
 use Moffhub\Billing\Services\PaystackSplitApi;
 use Moffhub\Billing\Services\StandingOrderService;
 use Moffhub\Billing\Services\UsageService;
@@ -44,13 +46,14 @@ use Moffhub\Billing\Services\UssdMenuBuilder;
 use Moffhub\Billing\Services\UssdSessionManager;
 use Moffhub\Billing\Services\WalletService;
 use Moffhub\Billing\Services\WalletTopUpService;
+use Moffhub\Billing\Support\ConfigMerger;
 
 class BillingServiceProvider extends ServiceProvider
 {
     #[\Override]
     public function register(): void
     {
-        $this->mergeConfigFrom(__DIR__.'/Config/billing.php', 'billing');
+        $this->mergeConfigRecursivelyFrom(__DIR__.'/Config/billing.php', 'billing');
 
         $this->app->singleton(PaymentManager::class, fn ($app): PaymentManager => new PaymentManager($app));
 
@@ -165,6 +168,7 @@ class BillingServiceProvider extends ServiceProvider
             $this->commands([
                 Console\Commands\SyncPlansCommand::class,
                 Console\Commands\BillingHealthCommand::class,
+                Console\Commands\ConfigDiffCommand::class,
                 Console\Commands\ProcessRenewalsCommand::class,
                 Console\Commands\ProcessInvoicesCommand::class,
                 Console\Commands\MpesaSetupCommand::class,
@@ -245,6 +249,11 @@ class BillingServiceProvider extends ServiceProvider
         'payment_proofs',
         'standing_orders',
         'standing_order_executions',
+        'reconciliation_drifts',
+        'add_payment_group_to_payments',
+        'add_unique_provider_payment_id_to_payments',
+        'add_geo_columns_to_payments',
+        'unmatched_payments',
         'wallets',
         'wallet_transactions',
     ];
@@ -267,47 +276,29 @@ class BillingServiceProvider extends ServiceProvider
      */
     protected function publishBillingMigrations(string $from, string $to): void
     {
-        $available = [];
-
-        foreach (glob($from.DIRECTORY_SEPARATOR.'*.php') ?: [] as $file) {
-            $name = preg_replace('/^\d{4}_\d{2}_\d{2}_\d{6}_create_billing_/', '', basename($file, '.php'));
-            $name = preg_replace('/_table$/', '', (string) $name);
-
-            if ($name === null) {
-                continue;
-            }
-
-            $available[$name] = $file;
-        }
-
-        $now = now();
-        $paths = [];
-        $i = 0;
-
-        foreach (static::MIGRATION_ORDER as $table) {
-            if (! isset($available[$table])) {
-                continue;
-            }
-
-            $file = $available[$table];
-            $stripped = preg_replace('/^\d{4}_\d{2}_\d{2}_\d{6}_/', '', basename($file));
-            $timestamp = $now->copy()->addSeconds($i)->format('Y_m_d_His');
-            $paths[$file] = $to.DIRECTORY_SEPARATOR.$timestamp.'_'.$stripped;
-
-            unset($available[$table]);
-            $i++;
-        }
-
-        // Defensive: any new migration added to the package but missing from
-        // MIGRATION_ORDER still gets published, just appended at the end.
-        foreach ($available as $file) {
-            $stripped = preg_replace('/^\d{4}_\d{2}_\d{2}_\d{6}_/', '', basename($file));
-            $timestamp = $now->copy()->addSeconds($i)->format('Y_m_d_His');
-            $paths[$file] = $to.DIRECTORY_SEPARATOR.$timestamp.'_'.$stripped;
-            $i++;
-        }
+        $paths = (new MigrationAudit($from, $to))->publishPlan($to, static::MIGRATION_ORDER);
 
         $this->publishes($paths, 'billing-migrations');
+    }
+
+    /**
+     * Merge the package config under the app's published copy, recursively. Laravel's mergeConfigFrom only
+     * merges the top level, so a nested block in an older published copy would hide keys added to it later.
+     */
+    protected function mergeConfigRecursivelyFrom(string $path, string $key): void
+    {
+        if ($this->app instanceof CachesConfiguration && $this->app->configurationIsCached()) {
+            return;
+        }
+
+        $defaults = require $path;
+        $current = $this->app->make('config')->get($key, []);
+
+        if (! is_array($defaults) || ! is_array($current)) {
+            return;
+        }
+
+        $this->app->make('config')->set($key, ConfigMerger::merge($defaults, $current));
     }
 
     /**
