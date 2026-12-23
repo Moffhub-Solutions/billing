@@ -70,7 +70,6 @@ final class Mt940Parser implements StatementParser
     {
         $messages = [];
         $current = null;
-        $tag = null;
 
         foreach (explode("\n", $contents) as $line) {
             if (trim($line) === '-' || trim($line) === '-}') {
@@ -90,13 +89,13 @@ final class Mt940Parser implements StatementParser
                 }
 
                 $current[] = self::pair($m[1], $m[2]);
-                $tag = array_key_last($current);
 
                 continue;
             }
 
-            if ($current !== null && $tag !== null && $line !== '') {
-                $current[$tag] = self::pair($current[$tag][0], $current[$tag][1]."\n".$line);
+            if ($current !== null && $line !== '') {
+                $last = array_pop($current);
+                $current[] = self::pair($last[0], $last[1]."\n".$line);
             }
         }
 

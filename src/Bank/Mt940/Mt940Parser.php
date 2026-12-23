@@ -156,10 +156,9 @@ final class Mt940Parser
                 continue;
             }
 
-            $last = count($fields) - 1;
-
-            if ($last >= 0 && trim($line) !== '' && trim($line) !== '-') {
-                $fields[$last] = [$fields[$last][0], $fields[$last][1]."\n".$line];
+            if ($fields !== [] && trim($line) !== '' && trim($line) !== '-') {
+                $last = array_pop($fields);
+                $fields[] = [$last[0], $last[1]."\n".$line];
             }
         }
 
