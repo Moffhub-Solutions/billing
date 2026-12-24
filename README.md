@@ -562,6 +562,21 @@ php artisan billing:health
 
 ---
 
+## Connecting to PayOrchestra
+
+A product connects to the PayOrchestra backbone with a single-use code, with no keys to copy. On the backbone, an admin issues a code (`pcn_...`) and gets a link like `https://your-app/admin/settings/payments?connect=<code>&backbone=<url-encoded backbone URL>`. Then:
+
+```bash
+php artisan billing:payorchestra-connect                      # asks for the code, hidden
+php artisan billing:payorchestra-connect --link="<the link>"  # or paste the whole link
+php artisan billing:payorchestra-connect --ping               # re-run the signed test callback
+php artisan billing:payorchestra-connect --disconnect --force
+```
+
+The same flow is available to your own admin screen through `Services\PayOrchestraConnector` (`connect()`, `ping()`, `disconnect()`). Credentials are kept by a `Contracts\PayOrchestraCredentialStore` (default: your `.env`; swap it with `billing.payorchestra.credential_store`). Only hosts in `billing.payorchestra.connect_hosts` (`PAYORCHESTRA_CONNECT_HOSTS`, default `pay.moffhubsolutions.com`) are ever contacted, over https. The product still has to be switched on in the backbone console. Details, safety rules and a custom store example: [docs/PAYORCHESTRA_CONNECT.md](docs/PAYORCHESTRA_CONNECT.md).
+
+---
+
 ## Non-custodial by design
 
 The package is designed so that the platform does not hold funds: payments settle into accounts the merchant (the county) owns, and the package only records, routes, reconciles and instructs. `DestinationGuard` refuses a settlement destination marked as platform-owned and allows a `demo` owner only outside production. See [docs/NON_CUSTODIAL.md](docs/NON_CUSTODIAL.md). A county or bidder should get its own legal opinion on licensing.

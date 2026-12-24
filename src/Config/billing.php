@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Moffhub\Billing\Services\EnvFilePayOrchestraCredentialStore;
 
 return [
 
@@ -555,6 +556,14 @@ return [
         */
         'confirm_unverified' => env('BILLING_WEBHOOKS_CONFIRM_UNVERIFIED', true),
 
+        // Providers whose callback states the payment's amount and currency in the units the
+        // Payment row holds. A completed callback that disagrees settles nothing. A payment link
+        // (matched by the product's reference rather than by payment id) always needs both.
+        'verify_amount_providers' => ['payorchestra'],
+
+        // Completed callbacks flagged is_test (sandbox money) never settle in production.
+        'refuse_test_in_production' => (bool) env('BILLING_WEBHOOKS_REFUSE_TEST_IN_PRODUCTION', true),
+
         // Async re-query retry schedule (seconds) for callbacks that arrive
         // before the provider's status API is consistent. After the last delay
         // the job gives up and leaves the payment for the next callback/cron.
@@ -732,5 +741,26 @@ return [
     'non_custodial' => [
         'enforce' => (bool) env('BILLING_NON_CUSTODIAL_ENFORCE', true),
         'platform_identifiers' => (string) env('BILLING_PLATFORM_IDENTIFIERS', ''),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | PayOrchestra one-click connect
+    |--------------------------------------------------------------------------
+    |
+    | `billing:payorchestra-connect` trades a single-use code for this app's
+    | credentials. `credential_store` is the class that keeps them (default: the
+    | .env file; an app may bind its own PayOrchestraCredentialStore).
+    | `connect_hosts` is the allow list for every address the code or the key is
+    | sent to (comma separated in PAYORCHESTRA_CONNECT_HOSTS).
+    |
+    */
+    'payorchestra' => [
+        'credential_store' => EnvFilePayOrchestraCredentialStore::class,
+        'connect_hosts' => array_values(array_filter(array_map(
+            trim(...),
+            explode(',', (string) env('PAYORCHESTRA_CONNECT_HOSTS', 'pay.moffhubsolutions.com')),
+        ))),
+        'block_private_addresses' => (bool) env('PAYORCHESTRA_BLOCK_PRIVATE_ADDRESSES', true),
     ],
 ];

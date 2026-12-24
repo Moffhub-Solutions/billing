@@ -8,11 +8,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Moffhub\Billing\Contracts\BillableInterface;
+use Moffhub\Billing\Contracts\HostedCheckoutProvider;
 use Moffhub\Billing\Enums\PaymentStatus;
 use Moffhub\Billing\Enums\WalletSource;
 use Moffhub\Billing\Enums\WalletTransactionType;
 use Moffhub\Billing\Models\Payment;
 use Moffhub\Billing\Models\WalletTransaction;
+use Moffhub\Billing\PaymentManager;
+use RuntimeException;
 
 /**
  * Buys credits through the normal payment flow.
@@ -90,10 +93,79 @@ class WalletTopUpService
         ?int $price = null,
         ?string $currency = null,
     ): Payment {
-        [$credits, $price, $currency, $packSlug, $packName] = $this->resolveOffer($billable, $packSlug, $credits, $price, $currency);
-
         $defaultProvider = billing_setting('default_provider', 'manual', $billable);
         $provider ??= is_string($defaultProvider) ? $defaultProvider : 'manual';
+
+        $payment = $this->createPending($billable, $provider, $packSlug, $credits, $price, $currency);
+
+        $this->payments->collectTranche($payment, $billable, $options);
+
+        return $payment->refresh();
+    }
+
+    /**
+     * Start a top-up the payer completes later on the provider's hosted page (a payment link).
+     * The pending payment carries its own ulid as the session `reference`, which the provider
+     * echoes on the callback, so the callback is matched to it even though it names the payment
+     * intent and not the session. The link and its expiry are kept in the payment's metadata
+     * (`payment_link_url`, `payment_link_expires_at`, `hosted_session_id`).
+     *
+     * @param  array<string, mixed>  $options  provider options (description, payer_email, success_url, cancel_url, metadata, ...)
+     *
+     * @throws InvalidArgumentException for an unknown pack or a custom top-up that is not allowed
+     * @throws RuntimeException when the provider cannot open a hosted page or refuses the session; the payment is left failed
+     */
+    public function startHosted(
+        Model&BillableInterface $billable,
+        ?string $packSlug = null,
+        string $provider = 'payorchestra',
+        array $options = [],
+        ?int $credits = null,
+        ?int $price = null,
+        ?string $currency = null,
+    ): Payment {
+        $driver = app(PaymentManager::class)->driver($provider);
+
+        if (! $driver instanceof HostedCheckoutProvider) {
+            throw new RuntimeException("The {$provider} provider cannot open a hosted payment page.");
+        }
+
+        $payment = $this->createPending($billable, $provider, $packSlug, $credits, $price, $currency);
+
+        $session = $driver->createHostedSession($payment->amount, $payment->currency, array_merge($options, [
+            'reference' => $payment->ulid,
+        ]));
+
+        if (! $session['success'] || $session['session_url'] === null || $session['session_id'] === null) {
+            $payment->status = PaymentStatus::FAILED;
+            $payment->failed_at = now();
+            $payment->saveOrFail();
+
+            throw new RuntimeException($session['error'] ?? 'The payment page could not be opened.');
+        }
+
+        $expiresAt = $session['expires_at'] ?? now()->addDay()->toIso8601String();
+
+        $payment->provider_payment_id = $session['session_id'];
+        $payment->metadata = array_merge($payment->metadata ?? [], [
+            'hosted_session_id' => $session['session_id'],
+            'payment_link_url' => $session['session_url'],
+            'payment_link_expires_at' => $expiresAt,
+        ]);
+        $payment->saveOrFail();
+
+        return $payment->refresh();
+    }
+
+    protected function createPending(
+        Model&BillableInterface $billable,
+        string $provider,
+        ?string $packSlug,
+        ?int $credits,
+        ?int $price,
+        ?string $currency,
+    ): Payment {
+        [$credits, $price, $currency, $packSlug, $packName] = $this->resolveOffer($billable, $packSlug, $credits, $price, $currency);
 
         $payment = new Payment([
             'ulid' => Str::ulid()->toBase32(),
@@ -110,9 +182,7 @@ class WalletTopUpService
         ]);
         $billable->payments()->save($payment);
 
-        $this->payments->collectTranche($payment, $billable, $options);
-
-        return $payment->refresh();
+        return $payment;
     }
 
     /**

@@ -192,7 +192,10 @@ class WebhookController extends Controller
                 'provider_payment_id' => $event['provider_payment_id'],
             ]);
 
-            $verified = $driver->verifyWebhook($request) || $this->secretMatches($request, $providerName);
+            // A shared URL secret proves the sender but covers neither the body nor a timestamp, so
+            // only a genuine signature lets a callback be matched by the product's reference.
+            $signed = $driver->verifyWebhook($request);
+            $verified = $signed || $this->secretMatches($request, $providerName);
 
             if ($verified) {
                 // Paystack bills card subscriptions itself and reports each
@@ -222,7 +225,15 @@ class WebhookController extends Controller
                     $this->paybill->record($request->all());
                 }
 
-                $this->settlement->settle($providerName, $event['provider_payment_id'], $event['status'], $event['metadata']);
+                $this->settlement->settle(
+                    $providerName,
+                    $event['provider_payment_id'],
+                    $event['status'],
+                    $event['metadata'],
+                    $this->checksAmount($providerName) ? ($event['amount'] ?? null) : null,
+                    $this->checksAmount($providerName) ? ($event['currency'] ?? null) : null,
+                    $signed ? $this->orderReferenceOf($event, $providerName) : null,
+                );
 
                 // Keep the card from a completed Paystack payment, so a later
                 // renewal can charge it without the customer present.
@@ -299,6 +310,35 @@ class WebhookController extends Controller
         $provided = $headerSecret !== '' ? $headerSecret : (is_string($queryRaw) ? $queryRaw : '');
 
         return $provided !== '' && hash_equals($secret, $provided);
+    }
+
+    /**
+     * Whether this provider's callback reports the payment's own amount and currency
+     * (in the same units the payment row holds), so a completed one is checked against it.
+     */
+    protected function checksAmount(string $providerName): bool
+    {
+        $providers = config('billing.webhooks.verify_amount_providers', ['payorchestra']);
+
+        return is_array($providers) && in_array($providerName, $providers, true);
+    }
+
+    /**
+     * The product's own reference echoed by a provider that carries one (a hosted
+     * payment link). Only a verified callback gets here.
+     *
+     * @param  array<string, mixed>  $event
+     */
+    protected function orderReferenceOf(array $event, string $providerName): ?string
+    {
+        if ($providerName !== 'payorchestra') {
+            return null;
+        }
+
+        $metadata = $event['metadata'] ?? [];
+        $reference = is_array($metadata) ? ($metadata['order_reference'] ?? null) : null;
+
+        return is_string($reference) && $reference !== '' ? $reference : null;
     }
 
     protected function confirmUnverified(): bool

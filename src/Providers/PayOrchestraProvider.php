@@ -8,8 +8,9 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use Moffhub\Billing\Contracts\HostedCheckoutProvider;
 
-class PayOrchestraProvider extends BasePaymentProvider
+class PayOrchestraProvider extends BasePaymentProvider implements HostedCheckoutProvider
 {
     /** How far a callback's timestamp may be from now before it is refused. */
     private const int CALLBACK_TOLERANCE_SECONDS = 300;
@@ -254,14 +255,32 @@ class PayOrchestraProvider extends BasePaymentProvider
                     'channel' => $data['channel'] ?? null,
                     'paid_at' => $data['paid_at'] ?? null,
                     'failure_reason' => $data['failure_reason'] ?? null,
-                    // The product's own order reference, as it sent it, so the
-                    // callback can be matched to the order without our payment id.
-                    'order_reference' => isset($data['reference']) && is_string($data['reference']) ? $data['reference'] : null,
+                    // The product's own order reference, so the callback can be matched to
+                    // the order without our payment id. A hosted payment link carries the
+                    // reference the product sent in the session metadata (the backbone's own
+                    // `reference` is then derived from the session slug); a direct payment
+                    // intent carries it as `reference`.
+                    'order_reference' => $this->orderReference($data, $metadata),
                     // Test money must never be mistaken for a real payment.
                     'is_test' => (bool) ($data['is_test'] ?? false),
                 ],
             ),
         ];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @param  array<array-key, mixed>  $metadata
+     */
+    protected function orderReference(array $data, array $metadata): ?string
+    {
+        foreach ([$metadata['reference'] ?? null, $data['reference'] ?? null] as $candidate) {
+            if (is_string($candidate) && $candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -272,6 +291,7 @@ class PayOrchestraProvider extends BasePaymentProvider
      * @param  array<string, mixed>  $options
      * @return array{success: bool, session_url: string|null, session_id: string|null, expires_at: string|null, error?: string}
      */
+    #[\Override]
     public function createHostedSession(int $amount, string $currency, array $options = []): array
     {
         $payload = array_filter([

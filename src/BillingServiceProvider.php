@@ -18,6 +18,7 @@ use Illuminate\Support\ServiceProvider;
 use Moffhub\Billing\Contracts\BillableResolver;
 use Moffhub\Billing\Contracts\FeatureResolverInterface;
 use Moffhub\Billing\Contracts\PaymentProviderInterface;
+use Moffhub\Billing\Contracts\PayOrchestraCredentialStore;
 use Moffhub\Billing\Contracts\TaxCalculatorInterface;
 use Moffhub\Billing\Events\PaymentReceived;
 use Moffhub\Billing\Events\PaymentRefundReversed;
@@ -123,6 +124,18 @@ class BillingServiceProvider extends ServiceProvider
             return $app->make(KenyanTaxCalculator::class);
         });
 
+        $this->app->singleton(PayOrchestraCredentialStore::class, function ($app): PayOrchestraCredentialStore {
+            $custom = config('billing.payorchestra.credential_store');
+            $class = is_string($custom) && $custom !== '' ? $custom : Services\EnvFilePayOrchestraCredentialStore::class;
+            $store = $app->make($class);
+
+            if (! $store instanceof PayOrchestraCredentialStore) {
+                throw new \RuntimeException('billing.payorchestra.credential_store must implement '.PayOrchestraCredentialStore::class.", got {$class}.");
+            }
+
+            return $store;
+        });
+
         $this->app->singleton(BillableResolver::class, function ($app): BillableResolver {
             $custom = config('billing.billable_resolver');
 
@@ -174,6 +187,7 @@ class BillingServiceProvider extends ServiceProvider
                 Console\Commands\MpesaSetupCommand::class,
                 Console\Commands\ReconcileWithPayOrchestraCommand::class,
                 Console\Commands\PayOrchestraSmokeTestCommand::class,
+                Console\Commands\PayOrchestraConnectCommand::class,
                 Console\Commands\ReconcileStandingOrdersCommand::class,
             ]);
         }
